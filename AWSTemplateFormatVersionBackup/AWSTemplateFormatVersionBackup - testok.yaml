@@ -1,0 +1,129 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  MyBackupVault:
+    Type: 'AWS::Backup::BackupVault'
+    Properties:
+      BackupVaultName: "MyBackupVault1"  # Name of the Backup Vault
+      BackupVaultTags:
+        Environment: "Production"  # Tags for the Backup Vault
+
+  MyBackupPlan:
+    Type: 'AWS::Backup::BackupPlan'
+    Properties:
+      BackupPlan:
+        BackupPlanName: "MyTagBasedBackupPlan1"  # Name of the Backup Plan
+        BackupPlanRule:
+          - RuleName: "DailyBackupRule"
+            TargetBackupVault: !Ref MyBackupVault
+            ScheduleExpression: "cron(55 6 * * ? *)"  # Daily at 15:46 IST (10:16 UTC)
+            StartWindowMinutes: 60  # Time window to start the backup
+            CompletionWindowMinutes: 120  # Time window to complete the backup
+            Lifecycle:  # Optional, defines lifecycle policies
+              DeleteAfterDays: 30  # Retain backups for 30 days
+            RecoveryPointTags:
+              BackupType: "Daily"
+      BackupPlanTags:
+        Environment: "Production"
+
+  MyBackupSelection:
+    Type: 'AWS::Backup::BackupSelection'
+    Properties:
+      BackupPlanId: !Ref MyBackupPlan
+      BackupSelection:
+        SelectionName: "MyTagBasedBackupSelection"  # Name of the Backup Selection
+        IamRoleArn: !GetAtt BackupServiceRole.Arn  # IAM Role for AWS Backup
+        ListOfTags:
+          - ConditionType: "STRINGEQUALS"
+            ConditionKey: "Environment"
+            ConditionValue: "Production"  # Only select resources with this tag
+
+  BackupServiceRole:
+    Type: 'AWS::IAM::Role'
+    Properties:
+      RoleName: "AWSBackupServiceRole4"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Principal:
+              Service: "backup.amazonaws.com"
+            Action: "sts:AssumeRole"
+      Policies:
+        - PolicyName: "AWSBackupAccessPolicy"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: "CloudWatchGetMetricDataPermissions"
+                Effect: "Allow"
+                Action: "cloudwatch:GetMetricData"
+                Resource: "*"
+              - Sid: "EventBridgePermissionsForRuleManagement"
+                Effect: "Allow"
+                Action:
+                  - "events:DeleteRule"
+                  - "events:PutTargets"
+                  - "events:DescribeRule"
+                  - "events:EnableRule"
+                  - "events:PutRule"
+                  - "events:RemoveTargets"
+                  - "events:ListTargetsByRule"
+                  - "events:DisableRule"
+                Resource:
+                  - "arn:aws:events:*:*:rule/AwsBackupManagedRule*"
+              - Sid: "EventBridgeListRulesPermissions"
+                Effect: "Allow"
+                Action:
+                  - "events:ListRules"
+                  - "events:DescribeRule"
+                  - "events:PutRule"
+                  - "events:DeleteRule"
+                  - "events:EnableRule"
+                  - "events:DisableRule"
+                  - "events:PutTargets"
+                  - "events:RemoveTargets"
+                  - "events:ListTargetsByRule"
+                Resource: "*"
+              - Sid: "KmsPermissions"
+                Effect: "Allow"
+                Action:
+                  - "kms:Decrypt"
+                  - "kms:DescribeKey"
+                Resource: "*"
+                Condition:
+                  StringLike:
+                    kms:ViaService: "s3.*.amazonaws.com"
+              - Sid: "S3BucketPermissions"
+                Effect: "Allow"
+                Action:
+                  - "s3:GetBucketTagging"
+                  - "s3:GetInventoryConfiguration"
+                  - "s3:ListBucketVersions"
+                  - "s3:ListBucket"
+                  - "s3:GetBucketVersioning"
+                  - "s3:GetBucketLocation"
+                  - "s3:GetBucketAcl"
+                  - "s3:PutInventoryConfiguration"
+                  - "s3:GetBucketNotification"
+                  - "s3:PutBucketNotification"
+                Resource: "arn:aws:s3:::*"
+              - Sid: "S3ObjectPermissions"
+                Effect: "Allow"
+                Action:
+                  - "s3:GetObjectAcl"
+                  - "s3:GetObject"
+                  - "s3:GetObjectVersionTagging"
+                  - "s3:GetObjectVersionAcl"
+                  - "s3:GetObjectTagging"
+                  - "s3:GetObjectVersion"
+                Resource: "arn:aws:s3:::*/*"
+              - Sid: "S3ListBucketPermissions"
+                Effect: "Allow"
+                Action: "s3:ListAllMyBuckets"
+                Resource: "*"
+              - Sid: "TagPermissions"
+                Effect: "Allow"
+                Action:
+                  - tag:GetResources
+                  - tag:GetTagKeys
+                  - tag:GetTagValues
+                Resource: "*"

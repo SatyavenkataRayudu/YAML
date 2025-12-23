@@ -1,0 +1,73 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  MyBackupVault:
+    Type: 'AWS::Backup::BackupVault'
+    Properties:
+      BackupVaultName: "MyBackupVault"  # Name of the Backup Vault
+      BackupVaultTags:
+        Environment: "Production"  # Tags for the Backup Vault
+
+  MyBackupPlan:
+    Type: 'AWS::Backup::BackupPlan'
+    Properties:
+      BackupPlan:
+        BackupPlanName: "MyTagBasedBackupPlan"  # Name of the Backup Plan
+        BackupPlanRule:
+          - RuleName: "DailyBackupRule"
+            TargetBackupVault: !Ref MyBackupVault
+            ScheduleExpression: "cron(55 6 * * ? *)"  # Daily at 15:46 IST (10:16 UTC)
+            StartWindowMinutes: 60  # Time window to start the backup
+            CompletionWindowMinutes: 120  # Time window to complete the backup
+            Lifecycle:  # Optional, defines lifecycle policies
+              DeleteAfterDays: 30  # Retain backups for 30 days
+            RecoveryPointTags:
+              BackupType: "Daily"
+      BackupPlanTags:
+        Environment: "Production"
+
+  MyBackupSelection:
+    Type: 'AWS::Backup::BackupSelection'
+    Properties:
+      BackupPlanId: !Ref MyBackupPlan
+      BackupSelection:
+        SelectionName: "MyTagBasedBackupSelection"  # Name of the Backup Selection
+        IamRoleArn: !GetAtt BackupServiceRole.Arn  # IAM Role for AWS Backup
+        ListOfTags:
+          - ConditionType: "STRINGEQUALS"
+            ConditionKey: "Environment"
+            ConditionValue: "Production"  # Only select resources with this tag
+
+  BackupServiceRole:
+    Type: 'AWS::IAM::Role'
+    Properties:
+      RoleName: "AWSBackupServiceRole2"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: "Allow"
+            Principal:
+              Service: "backup.amazonaws.com"
+            Action: "sts:AssumeRole"
+      Policies:
+        - PolicyName: "AWSBackupAccessPolicy"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: "Allow"
+                Action:
+                  - "tag:GetResources"
+                  - "ec2:DescribeVolumes"
+                  - "ec2:DescribeSnapshots"
+                  - "rds:DescribeDBInstances"
+                  - "rds:DescribeDBSnapshots"
+                  - "dynamodb:ListTables"
+                  - "dynamodb:DescribeTable"
+                  - "s3:GetBucketLocation"
+                  - "s3:ListBucket"
+                  - "s3:ListBucketVersions"
+                  - "s3:GetObject"
+                  - "s3:GetObjectVersion"
+                  - "backup:StartBackupJob"
+                  - "backup:ListTags"
+                  - "backup:GetBackupVault"
+                Resource: "*"

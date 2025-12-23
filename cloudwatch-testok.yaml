@@ -1,0 +1,40 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CloudWatch Alarm for EC2 instance CPU Utilization
+
+Resources:
+  CPUUtilizationAlarm:
+    Type: "AWS::CloudWatch::Alarm"
+    Properties:
+      AlarmName: "CPUUtilizationAlarm"
+      AlarmDescription: "Alarm for CPU Utilization greater than or equal to threshold for instance i-03eeea3da69e74ec4"
+      MetricName: "CPUUtilization"
+      Namespace: "AWS/EC2"
+      Statistic: "Average"
+      Period: 300  # 5 minutes
+      EvaluationPeriods: 1
+      Threshold: 80.0  # Change this to your desired threshold
+      ComparisonOperator: "GreaterThanOrEqualToThreshold"
+      Dimensions:
+        - Name: "InstanceId"
+          Value: "i-03eeea3da69e74ec4"
+      AlarmActions:
+        - !Ref AlarmTopic
+      OKActions:
+        - !Ref AlarmTopic
+      InsufficientDataActions:
+        - !Ref AlarmTopic
+
+  AlarmTopic:
+    Type: "AWS::SNS::Topic"
+    Properties:
+      Subscription:
+        - Protocol: "email"
+          Endpoint: "venkata.rayudu@crayon.com"  # Change this to your email
+
+Outputs:
+  AlarmName:
+    Description: "Name of the created CloudWatch Alarm"
+    Value: !Ref CPUUtilizationAlarm
+  AlarmTopicARN:
+    Description: "ARN of the SNS Topic for the alarm"
+    Value: !Ref AlarmTopic

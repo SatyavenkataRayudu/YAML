@@ -1,0 +1,168 @@
+---
+AWSTemplateFormatVersion: 2010-09-09
+
+Description:
+  This Template creates the autoscaling group.
+
+Metadata:
+  template metadata
+
+Parameters:
+  ImageID:
+    Type: String
+    Default: 
+
+  LaunchConfigurationName:
+    Type: String
+    Default: WebServerConfiguration
+
+  InstanceType:
+    Description: Enter t2.micro, m1.small, or m1.large. Default is t2.micro.
+    Type: String
+    Default: t2.micro
+    AllowedValues:
+      - t2.micro
+      - m1.small
+      - m1.large
+
+  AvailabilityZones:
+    Type: List<AWS::EC2::AvailabilityZone::Name>
+    Description: >-
+      The Availability Zones to use for the subnets in the VPC.
+    Default: "us-east-1a,us-east-1b"
+
+  HostedZonename:
+    Type: String
+    Default: "example.com"
+    
+Resources:
+  WebServerLaunchConfiguration:
+      Type: AWS::AutoScaling::LaunchConfiguration
+      Properties:
+        ImageId: !Ref ImageID
+        InstanceType: !Ref InstanceType
+        LaunchConfigurationName: !Ref LaunchConfigurationName
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            yum update -y
+            yum install -y httpd
+            systemctl start httpd
+            systemctl enable httpd
+
+  WebServarAutoScalingGroup:
+      Type: AWS::AutoScaling::AutoScalingGroup
+      Properties:
+        AutoScalingGroupName: WebServerAutoScalingGroup
+        AvailabilityZones: !Ref AvailabilityZones
+        DesiredCapacity: 2
+        LaunchConfigurationName: !Ref WebServerLaunchConfiguration
+        MaxSize: 3
+        MinSize: 1
+        VPCZoneIdentifier:
+          - !ImportValue
+            Fn::Sub: ${PublicSubnet1}
+    
+  
+
+  AppLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Scheme: internet-facing
+      IpAddressType: ipv4
+      Subnets:
+        - !ImportValue
+            Fn::Sub: ${PublicSubnet1}
+        - !ImportValue
+            Fn::Sub: ${PublicSubnet2}
+      Type: application
+      SecurityGroups:
+        - !ImportValue
+            Fn::Sub: ${WebServerSecurityGroup}
+
+  AppLoadBalancerTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Port: 80
+      Protocol: HTTP
+      TargetType: instance
+      VpcId:
+
+  LoadBalancerListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref AppLoadBalancerTargetGroup
+      LoadBalancerArn: !Ref AppLoadBalancer
+      Port: 80
+      Protocol: HTTP
+
+  HostedZoneCloudwatchLogs:
+    Type: AWS::Logs::LogGroup
+    DependsOn: AppLoadBalancer
+    Properties:
+      RetentionInDays: 7
+      LogGroupName: !Join
+        - ''
+        - - /aws/elbv2/
+          - !Ref 'AWS::StackName'
+
+  SNSTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+      TopicName: !Join
+        - ''
+        - - /aws/elbv2/
+          - !Ref 'AWS::StackName'
+ 
+  SNSTopicSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      Endpoint: venkata.rayudu@gmail.com
+      Protocol: email
+      TopicArn: !Ref SNSTopic
+
+  HostedZone:
+    Type: AWS::Route53::HostedZone
+    Properties:
+      Name: !Ref HostedZoneName
+      QueryLoggingConfig:
+        CloudWatchLogsLogGroupArn: !Sub 'arn:aws:logs:$'
+
+  MyDNSRecord:
+    Type: AWS::Route53::RecordSet
+    DependsOn: HostedZone
+    Properties:
+      HostedZoneName: example.com.
+      Name: app.example.com.
+      Type: CNAME
+      TTL: '60'
+      ResourceRecords:
+        - !GetAtt AppLoadBalancer.DNSName
+
+  WebCloudWatchAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: WebCloudWatchAlarm
+      AlarmDescription: Alarm for WebServer
+      DataPointsToAlarm: 1
+      EvaluationPeriods: 1
+      MetricName: CPUUtilization
+      Namespace: AWS/EC2
+      Dimensions:
+        - Name: AutoScalingGroupName
+          Value: !Ref WebServarAutoScalingGroup
+      Statistic: Average
+      Period: 300
+      Threshold: 70
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Sub 'arn:aws:sns:${AWS::Region}:${AWS::AccountId}:${SNSTopic}'
+      InsufficientDataActions:
+        - !Ref SNSTopic
+      TreatMissingData: Breaching
+  
+
+  

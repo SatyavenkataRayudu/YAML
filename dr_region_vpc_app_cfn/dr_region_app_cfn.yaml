@@ -1,0 +1,316 @@
+AWSTemplateFormatVersion: "2010-09-09"
+
+Description: This CFn deploys the application infrastructure in the Secondary Region using an ASG with a specified AMI.
+
+Parameters:
+  VPC:
+    Description: "The VPC ID created using the CFn dr_region_vpc_cfn.yaml"
+    Type: AWS::EC2::VPC::Id
+  PublicSubnetOne:
+    Description: "The PublicSubnetOne created using the CFn dr_region_vpc_cfn.yaml"
+    Type: AWS::EC2::Subnet::Id
+  PublicSubnetTwo:
+    Description: "The PublicSubnetTwo created using the CFn dr_region_vpc_cfn.yaml"
+    Type: AWS::EC2::Subnet::Id
+  PrivateSubnetOne:
+    Description: "The PrivateSubnetOne created using the CFn dr_region_vpc_cfn.yaml"
+    Type: AWS::EC2::Subnet::Id
+  PrivateSubnetTwo:
+    Description: "The PrivateSubnetTwo created using the CFn dr_region_vpc_cfn.yaml"
+    Type: AWS::EC2::Subnet::Id
+  SecondRegionStaticFilesBucket:
+    Description: "e.g.: gameday-images-${AWS::AccountId}-${AWS::Region}"
+    Type: String
+    AllowedPattern: '^(?!s3://|https?://)(.*[^/])?$'
+    ConstraintDescription: Name should not contain s3://, http://, https://, or trailing slash (/)
+  AMIId:
+    Description: "The AMI ID for the instances in the ASG"
+    Type: AWS::EC2::Image::Id
+  InstanceType:
+    Description: "EC2 instance type"
+    Type: String
+    Default: t3.micro
+  S3WebiteURL:
+    Type: String
+    AllowedPattern: '^(?!https?://)(?!.*\/$).*'
+    ConstraintDescription: S3 website url should not contain http://, https://, or trailing slash (/)
+  SecondRegionDatabaseEndpoint:
+    Type: String
+  DatabaseName:
+    Description: "tip: You can use the default if you haven't changed"
+    Type: String
+    Default: cavsdb
+  DatabaseUser:
+    Description: "tip: You can use the default if you haven't changed"
+    Type: String
+    Default: admin
+  DatabaseUserPass:
+    Description: "tip: You can use the default if you haven't changed"
+    Type: String
+    Default: adminadmin
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: "Network Configuration (Use the outputs from dr_region_vpc_cfn.yaml stack)"
+        Parameters:
+          - VPC
+          - PublicSubnetOne
+          - PublicSubnetTwo
+          - PrivateSubnetOne
+          - PrivateSubnetTwo
+      - Label:
+          default: "Application Configuration (After Database, S3, and AMI are being replicated!)"
+        Parameters:
+          - SecondRegionStaticFilesBucket
+          - AMIId
+          - InstanceType
+          - S3WebiteURL
+          - SecondRegionDatabaseEndpoint
+          - DatabaseName
+          - DatabaseUser
+          - DatabaseUserPass
+    ParameterLabels:
+      VPC:
+        default: "The VPC ID created using the CFn dr_region_vpc_cfn.yaml"
+      PublicSubnetOne:
+        default: "The PublicSubnetOne created using the CFn dr_region_vpc_cfn.yaml"
+      PublicSubnetTwo:
+        default: "The PublicSubnetTwo created using the CFn dr_region_vpc_cfn.yaml"
+      PrivateSubnetOne:
+        default: "The PrivateSubnetOne created using the CFn dr_region_vpc_cfn.yaml"
+      PrivateSubnetTwo:
+        default: "The PrivateSubnetTwo created using the CFn dr_region_vpc_cfn.yaml"
+      SecondRegionStaticFilesBucket:
+        default: "The name of the S3 bucket where static files are stored in the second region (tip: bucket being replicated)"
+      AMIId:
+        default: "The AMI ID for the instances in the ASG"
+      InstanceType:
+        default: "The instance type for the ASG"
+      S3WebiteURL:
+        default: "The S3 website URL used to serve the S3 static files without http://, https://, or trailing slash (/)"
+      SecondRegionDatabaseEndpoint:
+        default: "The READER endpoint of the Database in the Secondary Region"
+      DatabaseName:
+        default: "The database name"
+      DatabaseUser:
+        default: "The admin username"
+      DatabaseUserPass:
+        default: "The admin password"
+
+Resources: 
+  DatabaseEndpointParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: CAVS_DB_ENDPOINT
+      Type: String
+      Value: !Ref SecondRegionDatabaseEndpoint
+      Description: SSM Parameter for the database endpoint
+
+  DatabaseDBParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: CAVS_DB_DATABASE
+      Type: String
+      Value: !Ref DatabaseName
+      Description: SSM Parameter for the database name
+                
+  DatabaseUserParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: CAVS_DB_USER
+      Type: String
+      Value: !Ref DatabaseUser
+      Description: SSM Parameter for the database user
+
+  DatabasePassParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: CAVS_DB_PASSWORD
+      Type: String
+      Value: !Ref DatabaseUserPass
+      Description: SSM Parameter for the database password
+        
+  BucketNameParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: BUCKET_NAME
+      Type: String
+      Value: !Ref SecondRegionStaticFilesBucket
+      Description: SSM Parameter for the bucket name
+
+  S3WebsiteURLParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: S3_WEBSITE_URL
+      Type: String
+      Value: !Ref S3WebiteURL
+      Description: SSM Parameter for the CloudFront endpoint
+
+  EC2Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - ec2.amazonaws.com
+            Action:
+              - sts:AssumeRole
+      Path: / 
+      Policies:
+        - PolicyName: AmazonEC2RolePolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                  - secretsmanager:DeleteSecret
+                  - secretsmanager:ListSecrets
+                  - ssm:GetParameter
+                  # Allow the EC2 Tasks to download images from ECR
+                  - 'ecr:GetAuthorizationToken'
+                  - 'ecr:BatchCheckLayerAvailability'
+                  - 'ecr:GetDownloadUrlForLayer'
+                  - 'ecr:BatchGetImage'
+                  # Allow the EC2 tasks to upload logs to CloudWatch
+                  - 'logs:CreateLogStream'
+                  - 'logs:CreateLogGroup'
+                  - 'logs:PutLogEvents'
+                  # S3 actions.
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource: "*"
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Path: /
+      Roles:
+        - !Ref EC2Role
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref AMIId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Arn: !GetAtt InstanceProfile.Arn
+        SecurityGroupIds:
+          - !Ref InstanceSecurityGroup
+        UserData: 
+          Fn::Base64: 
+            !Sub |
+              #!/bin/bash
+              # Add user data script here if needed
+
+  AutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties: 
+      AutoScalingGroupName: flask-api-asg-dr
+      VPCZoneIdentifier: 
+        - !Ref PrivateSubnetOne
+        - !Ref PrivateSubnetTwo
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      MinSize: '1'
+      MaxSize: '2'
+      DesiredCapacity: '1'
+      TargetGroupARNs:
+        - !Ref FlaskApiTargetGroup
+
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: flask-api-ec2-sg-dr
+      GroupDescription: Access to the instances from the Internet
+      VpcId: !Ref 'VPC'
+      SecurityGroupIngress:
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            Description: Allows access from ALB
+            SourceSecurityGroupId: !Ref FlaskApiLoadBalancerSecurityGroup
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+
+  FlaskApiTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: flask-api-tg-dr
+      HealthCheckIntervalSeconds: 10
+      HealthCheckPath: /api/v1/apistatus
+      HealthCheckProtocol: HTTP
+      HealthyThresholdCount: 3
+      UnhealthyThresholdCount: 3
+      Port: 80
+      Protocol: HTTP
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: 30
+      VpcId: !Ref 'VPC'
+      TargetType: instance
+
+  FlaskApiLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: flask-api-second-region-alb
+      Scheme: internet-facing
+      Type: application
+      SecurityGroups:
+        - !Ref FlaskApiLoadBalancerSecurityGroup
+      Subnets:
+        - !Ref PublicSubnetOne
+        - !Ref PublicSubnetTwo
+
+  FlaskApiLoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub flask-api-alb-sg-dr
+      GroupDescription: Allows access from internet
+      VpcId: !Ref 'VPC'
+      SecurityGroupIngress:
+          - IpProtocol: tcp
+            FromPort: 80
+            ToPort: 80
+            CidrIp: 0.0.0.0/0
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0           
+        
+  FlaskApiListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      DefaultActions:
+        - TargetGroupArn: !Ref FlaskApiTargetGroup
+          Type: forward
+      LoadBalancerArn: !Ref FlaskApiLoadBalancer
+      Port: 80
+      Protocol: HTTP
+
+  FlaskApiInputsListenerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      Actions:
+      - Type: forward
+        TargetGroupArn: !Ref FlaskApiTargetGroup
+      Conditions:
+      - Field: path-pattern
+        Values:
+        - "/*"
+      ListenerArn: !Ref FlaskApiListener
+      Priority: 5
+
+Outputs:
+  SecondRegionALB:
+    Value: !GetAtt FlaskApiLoadBalancer.DNSName
+    Description: The Application Load Balancer in the secondary region

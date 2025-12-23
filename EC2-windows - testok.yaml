@@ -1,0 +1,82 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Distribution Bundle for a Windows Virtual Machine
+
+Parameters:
+  ServerName:
+    Description: Please provide a server name
+    Type: String
+  LatestAmiId:
+    Description: The latest Windows OS
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    AllowedValues:
+      [
+        /aws/service/ami-windows-latest/Windows_Server-2019-English-Full-Base,
+        /aws/service/ami-windows-latest/Windows_Server-2016-English-Full-Base,
+        /aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base,
+      ]
+    Default: '/aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base'
+  KeyName:
+    Description: Name of an existing EC2 KeyPair to enable SSH access to the instance
+    Type: AWS::EC2::KeyPair::KeyName
+    ConstraintDescription: must be the name of an existing EC2 KeyPair
+  InstanceType:
+    Description: WebServer EC2 instance type (for SMALL server use t3.medium, for a MEDIUM server use m5.large, for a LARGE server use m5.xlarge)
+    Type: String
+    AllowedValues: [t3.medium, m5.large, m5.xlarge]
+    ConstraintDescription: must be a valid EC2 instance type
+    Default: t3.medium  
+
+  SubnetId:
+    Description: The SubnetID where this instance is going to be deployed
+    Type: AWS::EC2::Subnet::Id
+    ConstraintDescription: must be the ID of an existing subnet
+  RDPLocation:
+    Description: The IP address range that can be used to RDP to the Virtual Machine
+    Type: String
+    MinLength: 9
+    MaxLength: 18
+    AllowedPattern: (\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})/(\d{1,2})
+    ConstraintDescription: must be a valid IP CIDR range of the form x.x.x.x/x
+    Default: 0.0.0.0/0  
+  myVPC:
+    Description: The VPC ID where the instance is going to be deployed
+    Type: AWS::EC2::VPC::Id
+
+Resources:
+  EC2Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      KeyName: !Ref KeyName
+      InstanceType: !Ref InstanceType
+      NetworkInterfaces:
+        - Description: Primary network interface
+          DeviceIndex: '0'
+          SubnetId: !Ref SubnetId
+          AssociatePublicIpAddress: true
+          GroupSet: 
+           - Ref: InstanceSecurityGroup
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow http to client host
+      VpcId: !Ref myVPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref RDPLocation
+  NewVolume:
+    Type: AWS::EC2::Volume
+    Properties: 
+      Size: 100
+      Encrypted: true
+      AvailabilityZone: !GetAtt EC2Instance.AvailabilityZone
+      Tags:
+        - Key: MyTag
+          Value: TagValue
+    DeletionPolicy: Snapshot  
+        
+
+    
+

@@ -1,0 +1,179 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: A sample vpc template 
+
+Parameters:
+  VPCCIDR:
+    Description: Enter the CIDR value of your network in AWS
+    Type: String
+    AllowedPattern: '((\d{1,3})\.){3}\d{1,3}/\d{1,2}'
+    Default: 173.0.0.0/16
+
+  KeyName:
+    Description: Name of an existing EC2 KeyPair to enable SSH access to the instance
+    Type: AWS::EC2::KeyPair::KeyName
+    ConstraintDescription: must be the name of an existing EC2 KeyPair 
+  BastionHostOS:
+    Description: The latest Windows OS
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    AllowedValues:
+      [
+        /aws/service/ami-windows-latest/Windows_Server-2019-English-Full-Base,
+        /aws/service/ami-windows-latest/Windows_Server-2016-English-Full-Base,
+        /aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base,
+      ]
+    Default: '/aws/service/ami-windows-latest/Windows_Server-2022-English-Full-Base'   
+
+#sample vpc resource
+Resources:
+  myVPC: 
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VPCCIDR
+      EnableDnsSupport: 'true'
+      EnableDnsHostnames: 'true'
+      Tags:
+       - Key: stack
+         Value: production
+
+  #aws::ec2::InternetGateway
+  StandardIG:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Join ['-', [!Ref AWS::StackName, Standard-IG]]
+
+  #aws::ec2::AttachGateway
+  AttachGateway:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId:
+        Ref: myVPC
+      InternetGatewayId:
+        Ref: StandardIG
+
+  #creation of public subnet
+  mypublicsubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref myVPC
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone:
+       Fn::Select:
+          - 0
+          - Fn::GetAZs: 
+              Ref: AWS::Region
+      Tags:
+      - Value: !Join ['-', [mypublicsubnet, !Ref AWS::StackName]]   
+
+  #Creation of private Subnets
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId:
+        Ref: myVPC
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone:
+        Fn::Select:
+          - 1
+          - Fn::GetAZs: 
+              Ref: AWS::Region       
+
+  #create route table for internetgateway and route internetgateway
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId:  
+        Ref: myVPC
+      Tags:
+      - Key: stack
+        Value: production  
+
+  myRoute:
+    Type: AWS::EC2::Route
+    DependsOn: StandardIG
+    Properties:
+       RouteTableId:
+         Ref: PublicRouteTable
+       DestinationCidrBlock: 0.0.0.0/0
+       GatewayId:
+         Ref: StandardIG
+
+  # Nat Gateway Creation and routing nat gateway
+  NATGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NATGatewayEIP.AllocationId
+      SubnetId: !Ref mypublicsubnet
+      Tags:
+      - Key: stack
+        Value: production
+  NATGatewayEIP:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId:
+        Ref: myVPC
+      Tags:
+        - Key: Name
+          Value: rivateRouteTable
+
+  RouteNATGateway:
+    Type: AWS::EC2::Route
+    DependsOn: StandardIG
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: '0.0.0.0/0'
+      NatGatewayId: !Ref NATGateway               
+  
+  #SubnetRouteTableAssociation
+  PublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref mypublicsubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  PrivateSubnet1RouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet1
+      RouteTableId: !Ref PrivateRouteTable 
+
+  # EC2 instances
+  Bastion:
+    DependsOn: AttachGateway
+    Type: AWS::EC2::Instance
+    Properties:
+      InstanceType: t3.small
+      KeyName: !Ref KeyName
+      ImageId: !Ref BastionHostOS
+      NetworkInterfaces:
+        - Description: Primary network interface
+          DeviceIndex: '0'
+          SubnetId: !Ref mypublicsubnet
+          AssociatePublicIpAddress: true 
+          GroupSet:
+            - Ref: BastionSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Join ['-', [Bastion-Server, !Ref AWS::StackName]]
+
+  BastionSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref myVPC
+      GroupName: Bastion Server Security Group
+      GroupDescription: RDP traffic
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3389
+          ToPort: 3389
+          CidrIp: 0.0.0.0/0           
+
+
+
+
